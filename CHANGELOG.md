@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- PE VERSIONINFO metadata on the EXE (company, product, description, version).
+- README antivirus / false-positive notes and a maintainer reporting checklist in `docs/false-positive-reporting.md`.
+
 ## [1.2.0] - 2026-11-21
 
 ### Added
