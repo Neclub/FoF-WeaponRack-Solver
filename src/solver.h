@@ -6,9 +6,7 @@
 
 #define WR_RACKS 4
 #define WR_SLOTS 4
-#define WR_CHUNK_LIMIT 200
 #define WR_MAX_MOVES 256
-#define WR_MAX_CHUNKS 32
 #define WR_PASTE_CAP 4096
 #define WR_ERR_CAP 256
 
@@ -28,8 +26,6 @@ typedef struct {
     double solve_ms;
     WrMove moves[WR_MAX_MOVES];
     char paste[WR_PASTE_CAP];
-    char chunks[WR_MAX_CHUNKS][WR_CHUNK_LIMIT + 64];
-    int chunk_count;
     /* final[rack][slot]: 0 empty, 1 Sw, 2 Sp, 3 Ax */
     uint8_t final_board[WR_RACKS][WR_SLOTS];
     /* labels: 0 Empty, 1 Sword, 2 Spear, 3 Axe, 4 Mixed */

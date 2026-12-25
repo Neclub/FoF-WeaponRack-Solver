@@ -7,6 +7,9 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
 
 #include <windows.h>
 #include <windowsx.h>
@@ -15,6 +18,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <objbase.h>
+#include <wincodec.h>
 #include <shellapi.h>
 
 #include <ctype.h>
@@ -28,6 +32,11 @@
 #include "solver.h"
 #include "logmon.h"
 #include "wrc_res.h"
+#ifndef IDR_PNG_SWORD
+#define IDR_PNG_SWORD 201
+#define IDR_PNG_SPEAR 202
+#define IDR_PNG_AXE   203
+#endif
 #include "imgenc.h"
 #include "discord.h"
 #include "update.h"
@@ -56,6 +65,9 @@
 #define LOGMON_READ_CAP (64 * 1024)
 #define LOGMON_LINE_CAP 4096
 #define LOGMON_SCAN_RECENT (64 * 1024)
+#define LOGMON_SCAN_RETRY (256 * 1024)
+#define ICON_COUNT 3
+#define ICON_CACHE_SLOTS 4
 #define WM_APP_SOLVED (WM_APP + 1)
 #define WM_APP_UPDATE (WM_APP + 2)
 #define HIT_CAP 96
@@ -263,6 +275,23 @@ static int g_demo_index;
 static int g_demo_playing;
 static int g_demo_hl;
 static int g_demo_from_r, g_demo_from_s, g_demo_to_r, g_demo_to_s;
+static unsigned int g_log_rack_mask = 0;
+static int g_force_text_slots = 0;
+
+typedef struct {
+    HBITMAP bmp;
+    int w, h;
+    unsigned int stamp;
+} IconScaled;
+
+/* Decoded icons are kept as premultiplied BGRA so GdiAlphaBlend can use them directly. */
+static IWICImagingFactory *g_wic;
+static int g_icons_tried;
+static uint8_t *g_icon_px[ICON_COUNT];
+static int g_icon_w[ICON_COUNT];
+static int g_icon_h[ICON_COUNT];
+static IconScaled g_icon_cache[ICON_COUNT][ICON_CACHE_SLOTS];
+static unsigned int g_icon_tick;
 
 static HFONT g_font;
 static HFONT g_font_bold;
@@ -895,16 +924,59 @@ static void eq_log_poll(void) {
     }
 }
 
+static int scan_apply_line(const char *line) {
+    LmMatch matches[4];
+    int n = lm_parse_line(line, &g_parse_cfg, matches, 4);
+    for (int k = 0; k < n; k++) queue_match(&matches[k], line);
+    if (n > 0) log_parsed_line(line, matches, n);
+    return n > 0 ? n : 0;
+}
+
+/* Parse lines from the last `window` bytes through EOF. Returns 0 if the seek fails. */
+static int scan_tail(HANDLE h, LONGLONG size, LONGLONG window, int *found) {
+    static char buf[LOGMON_READ_CAP];
+    char line[LOGMON_LINE_CAP];
+    LARGE_INTEGER pos;
+    LONGLONG start = size > window ? size - window : 0;
+    DWORD got = 0;
+    int llen = 0;
+    int skip = 0;
+    if (start > 0) {
+        /* Start one byte early so a window that begins exactly on a line keeps that line. */
+        start--;
+        skip = 1;
+    }
+    pos.QuadPart = start;
+    if (!SetFilePointerEx(h, pos, NULL, FILE_BEGIN)) return 0;
+    while (ReadFile(h, buf, sizeof(buf), &got, NULL) && got > 0) {
+        for (DWORD i = 0; i < got; i++) {
+            char c = buf[i];
+            if (skip) {
+                if (c == '\n') skip = 0;
+                continue;
+            }
+            if (c == '\r') continue;
+            if (c == '\n') {
+                line[llen] = 0;
+                if (llen > 0) *found += scan_apply_line(line);
+                llen = 0;
+                continue;
+            }
+            if (llen + 1 < LOGMON_LINE_CAP) line[llen++] = c;
+        }
+    }
+    if (llen > 0) {
+        line[llen] = 0;
+        *found += scan_apply_line(line);
+    }
+    return 1;
+}
+
 static int scan_file(const char *path, char *status, size_t status_cap) {
     HANDLE h;
     LARGE_INTEGER size;
-    LARGE_INTEGER pos;
-    LONGLONG start;
-    char buf[LOGMON_READ_CAP];
-    DWORD got = 0;
-    char line[LOGMON_LINE_CAP];
-    int llen = 0;
     int found = 0;
+    int retried = 0;
     if (!path || !path[0]) {
         snprintf(status, status_cap, "No log path");
         return 0;
@@ -920,35 +992,26 @@ static int scan_file(const char *path, char *status, size_t status_cap) {
         snprintf(status, status_cap, "Cannot read log size");
         return 0;
     }
-    start = size.QuadPart > LOGMON_SCAN_RECENT ? size.QuadPart - LOGMON_SCAN_RECENT : 0;
-    pos.QuadPart = start;
-    SetFilePointerEx(h, pos, NULL, FILE_BEGIN);
-    while (ReadFile(h, buf, sizeof(buf), &got, NULL) && got > 0) {
-        for (DWORD i = 0; i < got; i++) {
-            char c = buf[i];
-            if (c == '\r') continue;
-            if (c == '\n') {
-                line[llen] = 0;
-                if (llen > 0) {
-                    LmMatch matches[4];
-                    int n = lm_parse_line(line, &g_parse_cfg, matches, 4);
-                    for (int k = 0; k < n; k++) queue_match(&matches[k], line);
-                    if (n > 0) {
-                        log_parsed_line(line, matches, n);
-                        found += n;
-                    }
-                }
-                llen = 0;
-                continue;
-            }
-            if (llen + 1 < LOGMON_LINE_CAP) line[llen++] = c;
+    if (!scan_tail(h, size.QuadPart, LOGMON_SCAN_RECENT, &found)) {
+        CloseHandle(h);
+        snprintf(status, status_cap, "Cannot seek log");
+        return 0;
+    }
+    if (found == 0 && size.QuadPart > LOGMON_SCAN_RECENT) {
+        retried = 1;
+        if (!scan_tail(h, size.QuadPart, LOGMON_SCAN_RETRY, &found)) {
+            CloseHandle(h);
+            snprintf(status, status_cap, "Cannot seek log");
+            return 0;
         }
     }
     CloseHandle(h);
     if (found)
-        snprintf(status, status_cap, "Scan found %d match(es)", found);
+        snprintf(status, status_cap, "Scan found %d match(es)%s", found, retried ? " (last 256KB)" : "");
+    else if (size.QuadPart > LOGMON_SCAN_RETRY)
+        snprintf(status, status_cap, "Scan - no matches in recent log (last 256KB)");
     else
-        snprintf(status, status_cap, "Scan - no matches in last 64KB");
+        snprintf(status, status_cap, "Scan - no matches in recent log (whole log)");
     set_eq_status(status);
     return 1;
 }
@@ -1416,6 +1479,8 @@ static int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int m
     g_draw = 1;
     memcpy(board, start, sizeof(board));
     g_demo_hl = 0;
+    /* The 256-color GIF palette keeps text slots crisp; icons would dither. */
+    g_force_text_slots = 1;
     {
         int made = 0;
         for (i = 0; i < frame_count; i++) {
@@ -1440,6 +1505,7 @@ static int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int m
         }
         frame_count = made;
     }
+    g_force_text_slots = 0;
     g_draw = saved_draw;
     g_demo_hl = saved_hl;
     g_demo_from_r = saved_fr;
@@ -1453,6 +1519,7 @@ static int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int m
     ok = imgenc_gif_bgra((const uint8_t *const *)frames, frame_count, o.w, o.h, o.stride, delay_cs, out, out_len);
 
 done:
+    g_force_text_slots = 0;
     if (frames) {
         for (i = 0; i < frame_count; i++) free(frames[i]);
         free(frames);
@@ -1623,6 +1690,7 @@ static void apply_solve_result(SolveJob *job) {
     } else {
         g_result = job->result;
         g_has_result = 1;
+        g_log_rack_mask = 0;
         memcpy(g_snap, job->snap, sizeof(g_snap));
         g_demo_count = g_result.move_count;
         if (g_demo_count < 0) g_demo_count = 0;
@@ -1763,6 +1831,7 @@ static void place_weapon(uint8_t cell) {
         }
     }
     g_board[g_sel_r][g_sel_s] = cell;
+    g_log_rack_mask = 0;
     if (g_sel_s < 3)
         g_sel_s++;
     else if (g_sel_r < 3) {
@@ -1787,6 +1856,7 @@ static void undo_cell(void) {
         }
         g_board[g_sel_r][g_sel_s] = 0;
     }
+    g_log_rack_mask = 0;
     g_board_gen++;
     hide_result();
     set_error("");
@@ -1797,6 +1867,7 @@ static void clear_board(void) {
     memset(g_board, 0, sizeof(g_board));
     g_sel_r = 0;
     g_sel_s = 0;
+    g_log_rack_mask = 0;
     g_board_gen++;
     hide_result();
     set_error("");
@@ -1828,11 +1899,25 @@ static void pull_matches(void) {
     g_view_enabled = enabled;
     if (any) {
         for (int r = 0; r < 4; r++) {
-            if (apply[r]) memcpy(g_board[r], incoming[r], 4);
+            if (apply[r]) {
+                memcpy(g_board[r], incoming[r], 4);
+                g_log_rack_mask |= 1u << r;
+            }
         }
         g_board_gen++;
         hide_result();
         set_error("");
+        if ((g_log_rack_mask & 0xFu) == 0xFu) {
+            uint8_t flat[4][4];
+            char count_err[WR_ERR_CAP];
+            for (int r = 0; r < 4; r++) {
+                for (int s = 0; s < 4; s++) flat[r][s] = g_board[r][s] == 4 ? 0 : g_board[r][s];
+            }
+            if (!wr_validate_counts((const uint8_t(*)[WR_SLOTS])flat, count_err, sizeof(count_err))) {
+                set_error(count_err);
+                if (g_hwnd) InvalidateRect(g_hwnd, NULL, FALSE);
+            }
+        }
         if (g_auto_solve) start_solve(1);
     } else if (changed && g_hwnd) {
         InvalidateRect(g_hwnd, NULL, FALSE);
@@ -1998,12 +2083,219 @@ static void slot_colors(uint8_t cell, COLORREF *fill, COLORREF *border, COLORREF
     }
 }
 
+static IWICImagingFactory *wic_factory(void) {
+    if (!g_wic) {
+        HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
+                                      (void **)&g_wic);
+        if (FAILED(hr)) g_wic = NULL;
+    }
+    return g_wic;
+}
+
+static uint8_t *icon_decode(IWICImagingFactory *factory, int res_id, int *out_w, int *out_h) {
+    HRSRC res;
+    HGLOBAL mem;
+    const void *data;
+    DWORD size;
+    IWICStream *stream = NULL;
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *conv = NULL;
+    UINT w = 0, h = 0;
+    uint8_t *px = NULL;
+    HRESULT hr;
+    res = FindResourceA(NULL, MAKEINTRESOURCEA(res_id), (LPCSTR)RT_RCDATA);
+    if (!res) return NULL;
+    mem = LoadResource(NULL, res);
+    if (!mem) return NULL;
+    data = LockResource(mem);
+    size = SizeofResource(NULL, res);
+    if (!data || size == 0) return NULL;
+    hr = IWICImagingFactory_CreateStream(factory, &stream);
+    if (SUCCEEDED(hr)) hr = IWICStream_InitializeFromMemory(stream, (BYTE *)data, size);
+    if (SUCCEEDED(hr))
+        hr = IWICImagingFactory_CreateDecoderFromStream(factory, (IStream *)stream, NULL,
+                                                        WICDecodeMetadataCacheOnDemand, &decoder);
+    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateFormatConverter(factory, &conv);
+    if (SUCCEEDED(hr))
+        hr = IWICFormatConverter_Initialize(conv, (IWICBitmapSource *)frame, &GUID_WICPixelFormat32bppPBGRA,
+                                            WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom);
+    if (SUCCEEDED(hr)) hr = IWICFormatConverter_GetSize(conv, &w, &h);
+    if (SUCCEEDED(hr) && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+        UINT stride = w * 4;
+        px = (uint8_t *)malloc((size_t)stride * h);
+        if (px && FAILED(IWICFormatConverter_CopyPixels(conv, NULL, stride, stride * h, px))) {
+            free(px);
+            px = NULL;
+        }
+    }
+    if (conv) IWICFormatConverter_Release(conv);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (decoder) IWICBitmapDecoder_Release(decoder);
+    if (stream) IWICStream_Release(stream);
+    if (px) {
+        *out_w = (int)w;
+        *out_h = (int)h;
+    }
+    return px;
+}
+
+static void icons_load(void) {
+    static const int ids[ICON_COUNT] = {IDR_PNG_SWORD, IDR_PNG_SPEAR, IDR_PNG_AXE};
+    IWICImagingFactory *factory;
+    if (g_icons_tried) return;
+    g_icons_tried = 1;
+    factory = wic_factory();
+    if (!factory) return;
+    for (int i = 0; i < ICON_COUNT; i++) g_icon_px[i] = icon_decode(factory, ids[i], &g_icon_w[i], &g_icon_h[i]);
+}
+
+static void icons_free_scaled(void) {
+    for (int i = 0; i < ICON_COUNT; i++) {
+        for (int k = 0; k < ICON_CACHE_SLOTS; k++) {
+            if (g_icon_cache[i][k].bmp) DeleteObject(g_icon_cache[i][k].bmp);
+            memset(&g_icon_cache[i][k], 0, sizeof(g_icon_cache[i][k]));
+        }
+    }
+}
+
+static void icons_shutdown(void) {
+    icons_free_scaled();
+    for (int i = 0; i < ICON_COUNT; i++) {
+        free(g_icon_px[i]);
+        g_icon_px[i] = NULL;
+    }
+    if (g_wic) {
+        IWICImagingFactory_Release(g_wic);
+        g_wic = NULL;
+    }
+    g_icons_tried = 0;
+}
+
+static HBITMAP icon_scale(int idx, int w, int h) {
+    IWICImagingFactory *factory = wic_factory();
+    IWICBitmap *src = NULL;
+    IWICBitmapScaler *scaler = NULL;
+    BITMAPINFO bi;
+    HBITMAP bmp = NULL;
+    uint8_t *bits = NULL;
+    UINT stride = (UINT)w * 4;
+    UINT src_stride = (UINT)g_icon_w[idx] * 4;
+    HRESULT hr;
+    if (!factory) return NULL;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    if (!bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        return NULL;
+    }
+    hr = IWICImagingFactory_CreateBitmapFromMemory(factory, (UINT)g_icon_w[idx], (UINT)g_icon_h[idx],
+                                                   &GUID_WICPixelFormat32bppPBGRA, src_stride,
+                                                   src_stride * (UINT)g_icon_h[idx], g_icon_px[idx], &src);
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateBitmapScaler(factory, &scaler);
+    if (SUCCEEDED(hr)) {
+        hr = IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource *)src, (UINT)w, (UINT)h,
+                                         WICBitmapInterpolationModeHighQualityCubic);
+        if (FAILED(hr))
+            hr = IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource *)src, (UINT)w, (UINT)h,
+                                             WICBitmapInterpolationModeFant);
+    }
+    if (SUCCEEDED(hr)) hr = IWICBitmapScaler_CopyPixels(scaler, NULL, stride, stride * (UINT)h, bits);
+    if (scaler) IWICBitmapScaler_Release(scaler);
+    if (src) IWICBitmap_Release(src);
+    if (FAILED(hr)) {
+        DeleteObject(bmp);
+        return NULL;
+    }
+    GdiFlush();
+    /* Cubic filtering can overshoot; premultiplied color must never exceed alpha. */
+    for (int i = 0; i < w * h; i++) {
+        uint8_t *p = bits + (size_t)i * 4;
+        if (p[0] > p[3]) p[0] = p[3];
+        if (p[1] > p[3]) p[1] = p[3];
+        if (p[2] > p[3]) p[2] = p[3];
+    }
+    return bmp;
+}
+
+static HBITMAP icon_bitmap(int idx, int w, int h) {
+    IconScaled *slots;
+    IconScaled *victim;
+    HBITMAP bmp;
+    if (idx < 0 || idx >= ICON_COUNT || w <= 0 || h <= 0) return NULL;
+    icons_load();
+    if (!g_icon_px[idx]) return NULL;
+    slots = g_icon_cache[idx];
+    for (int k = 0; k < ICON_CACHE_SLOTS; k++) {
+        if (slots[k].bmp && slots[k].w == w && slots[k].h == h) {
+            slots[k].stamp = ++g_icon_tick;
+            return slots[k].bmp;
+        }
+    }
+    victim = &slots[0];
+    for (int k = 0; k < ICON_CACHE_SLOTS; k++) {
+        if (!slots[k].bmp) {
+            victim = &slots[k];
+            break;
+        }
+        if (slots[k].stamp < victim->stamp) victim = &slots[k];
+    }
+    bmp = icon_scale(idx, w, h);
+    if (!bmp) return NULL;
+    if (victim->bmp) DeleteObject(victim->bmp);
+    victim->bmp = bmp;
+    victim->w = w;
+    victim->h = h;
+    victim->stamp = ++g_icon_tick;
+    return bmp;
+}
+
+static int draw_slot_icon(HDC hdc, RECT r, uint8_t cell) {
+    int pad = S(4) >= 3 ? S(4) : 3;
+    int avail_w = (r.right - r.left) - pad * 2;
+    int avail_h = (r.bottom - r.top) - pad * 2;
+    int draw_w, draw_h, x, y;
+    HBITMAP bmp;
+    HDC src;
+    HGDIOBJ old;
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    BOOL ok;
+    if (avail_w < 4 || avail_h < 3) return 0;
+    draw_w = avail_w;
+    draw_h = (draw_w * 3 + 2) / 4;
+    if (draw_h > avail_h) {
+        draw_h = avail_h;
+        draw_w = (draw_h * 4 + 1) / 3;
+        if (draw_w > avail_w) draw_w = avail_w;
+    }
+    bmp = icon_bitmap(cell - 1, draw_w, draw_h);
+    if (!bmp) return 0;
+    src = CreateCompatibleDC(hdc);
+    if (!src) return 0;
+    old = SelectObject(src, bmp);
+    x = r.left + ((r.right - r.left) - draw_w) / 2;
+    y = r.top + ((r.bottom - r.top) - draw_h) / 2;
+    ok = GdiAlphaBlend(hdc, x, y, draw_w, draw_h, src, 0, 0, draw_w, draw_h, bf);
+    SelectObject(src, old);
+    DeleteDC(src);
+    return ok ? 1 : 0;
+}
+
 static void draw_slot(HDC hdc, RECT r, uint8_t cell, COLORREF border_override, int use_override) {
     COLORREF fill, border, text;
     const char *label;
     slot_colors(cell, &fill, &border, &text);
     if (use_override) border = border_override;
     fill_round(hdc, r, S(6), fill, border);
+    if (!g_draw) return;
+    if (cell >= 1 && cell <= 3 && !g_force_text_slots && draw_slot_icon(hdc, r, cell)) return;
     label = cell == 1 ? "Sw" : cell == 2 ? "Sp" : cell == 3 ? "Ax" : cell == 4 ? "-" : "";
     draw_text(hdc, r, label, text, g_font_bold, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
@@ -2319,7 +2611,8 @@ static void layout_main(HWND hwnd, HDC hdc) {
         int x = pad;
         solve_on = ready && !g_solving;
         for (int i = 0; i < 7; i++) {
-            RECT br = rect_xywh(x, y, bw, row_h);
+            /* The last button absorbs the rounding remainder so the row ends flush with the racks. */
+            RECT br = rect_xywh(x, y, i == 6 ? pad + width - x : bw, row_h);
             int primary = i == 6;
             int enabled = i == 6 ? solve_on : 1;
             draw_button(hdc, hwnd, br, labels[i], ids[i], primary, enabled, accents[i]);
@@ -2344,6 +2637,39 @@ static void layout_main(HWND hwnd, HDC hdc) {
         RECT er = rect_xywh(pad, y, width, eh);
         draw_text(hdc, er, g_error, COL_BAD, g_font, DT_LEFT | DT_TOP | DT_WORDBREAK);
         y += eh + gap;
+    }
+
+    if (!g_has_result && !g_solving && !g_error[0]) {
+        /* Placeholder where the result panel will appear; it only uses room the window already has. */
+        int full_h = S(12) + row_h + S(6) + S(16) + S(12);
+        int compact_h = S(8) + row_h + S(8);
+        int room = client.bottom - pad - gap - (y + g_scroll);
+        int card_h = room >= full_h ? full_h : (room >= compact_h ? compact_h : 0);
+        if (card_h > 0) {
+            char status[128];
+            char key[32];
+            char hint[160];
+            int is_ready = counts_ready(status, sizeof(status));
+            RECT card = rect_xywh(pad, y, width, card_h);
+            RECT tr = rect_xywh(pad + S(12), y + (card_h == full_h ? S(10) : S(8)), width / 2, row_h);
+            RECT sr = rect_xywh(pad + width / 2, tr.top, width - width / 2 - S(12), row_h);
+            fill_round(hdc, card, S(10), blend_color(COL_BG, COL_PANEL, 150), blend_color(COL_BORDER, COL_BG, 90));
+            draw_text(hdc, tr, is_ready ? "Ready to solve" : "Waiting for weapons", is_ready ? COL_OK : COL_MUTED,
+                      g_font_bold, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            draw_text(hdc, sr, status, is_ready ? COL_TEXT : COL_MUTED, g_font_small,
+                      DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (card_h == full_h) {
+                RECT hint_r = rect_xywh(pad + S(12), tr.bottom + S(4), width - S(24), S(16));
+                vk_to_name(g_hotkeys[HK_SOLVE], key, sizeof(key));
+                if (g_auto_solve)
+                    copy_str(hint, sizeof(hint), "Auto solve is on - solving starts once all 12 weapons are placed.");
+                else
+                    snprintf(hint, sizeof(hint), "Place weapons or import racks from the log, then press %s to solve.",
+                             key);
+                draw_text(hdc, hint_r, hint, COL_MUTED, g_font_small, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            y += card_h + gap;
+        }
     }
 
     if (g_has_result) {
@@ -3889,6 +4215,15 @@ static LRESULT CALLBACK DiscordSettingsProc(HWND hwnd, UINT msg, WPARAM wParam, 
         int id = LOWORD(wParam);
         int code = HIWORD(wParam);
         if (code == BN_CLICKED && id == IDC_DISCORD_SAVE) {
+            char discord_url[DISCORD_URL_CAP];
+            char err_msg[DISCORD_ERR_CAP];
+            GetWindowTextA(GetDlgItem(hwnd, IDC_DISCORD_URL), discord_url, DISCORD_URL_CAP);
+            trim_inplace(discord_url);
+            if (discord_url[0] != 0 && !discord_validate_webhook_url(discord_url, err_msg, sizeof(err_msg))) {
+                MessageBoxA(hwnd, err_msg, "Invalid Discord Webhook", MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(hwnd, IDC_DISCORD_URL));
+                return 0;
+            }
             commit_discord_settings(hwnd);
             DestroyWindow(hwnd);
             return 0;
@@ -4082,6 +4417,7 @@ static LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
     case WM_DPICHANGED: {
         RECT *r = (RECT *)lParam;
+        icons_free_scaled();
         ensure_fonts(hwnd);
         SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(hwnd, NULL, FALSE);
@@ -4090,8 +4426,24 @@ static LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_EXITSIZEMOVE: save_settings(hwnd); return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lParam;
-        mm->ptMinTrackSize.x = 720;
-        mm->ptMinTrackSize.y = 560;
+        int dpi = (int)GetDpiForWindow(hwnd);
+        int minw, minh;
+        MONITORINFO mi;
+        HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (dpi < 96) dpi = 96;
+        minw = MulDiv(560, dpi, 96);
+        minh = MulDiv(440, dpi, 96);
+        if (minw < 720) minw = 720;
+        if (minh < 560) minh = 560;
+        mi.cbSize = sizeof(mi);
+        if (mon && GetMonitorInfoA(mon, &mi)) {
+            int work_w = mi.rcWork.right - mi.rcWork.left;
+            int work_h = mi.rcWork.bottom - mi.rcWork.top;
+            if (minw > work_w) minw = work_w;
+            if (minh > work_h) minh = work_h;
+        }
+        mm->ptMinTrackSize.x = minw;
+        mm->ptMinTrackSize.y = minh;
         return 0;
     }
     case WM_CLOSE:
@@ -4220,6 +4572,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
         TranslateMessage(&message);
         DispatchMessageA(&message);
     }
+    icons_shutdown();
     if (g_br_bg) DeleteObject(g_br_bg);
     if (g_br_panel) DeleteObject(g_br_panel);
     if (g_br_edit) DeleteObject(g_br_edit);

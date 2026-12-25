@@ -3,6 +3,10 @@
 
 IDI_APP ICON "..\\build\\FoF_WeaponRack_Solver.ico"
 
+IDR_PNG_SWORD RCDATA "..\\build\\weapon_sword.png"
+IDR_PNG_SPEAR RCDATA "..\\build\\weapon_spear.png"
+IDR_PNG_AXE   RCDATA "..\\build\\weapon_axe.png"
+
 1 24 "wrc.manifest"
 
 VS_VERSION_INFO VERSIONINFO

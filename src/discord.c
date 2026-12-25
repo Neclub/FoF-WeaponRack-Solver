@@ -140,6 +140,95 @@ fail:
     return 0;
 }
 
+static const wchar_t *const DISCORD_HOSTS[] = {
+    L"discord.com",    L"ptb.discord.com",    L"canary.discord.com",
+    L"discordapp.com", L"ptb.discordapp.com", L"canary.discordapp.com",
+};
+
+static int is_wdigit(wchar_t c) { return c >= L'0' && c <= L'9'; }
+
+static int webhook_path_ok(const wchar_t *p) {
+    const wchar_t *id;
+    const wchar_t *tok;
+    if (wcsncmp(p, L"/api/", 5) != 0) return 0;
+    p += 5;
+    if (*p == L'v') {
+        const wchar_t *d = p + 1;
+        if (!is_wdigit(*d)) return 0;
+        while (is_wdigit(*d)) d++;
+        if (*d != L'/') return 0;
+        p = d + 1;
+    }
+    if (wcsncmp(p, L"webhooks/", 9) != 0) return 0;
+    id = p + 9;
+    p = id;
+    while (is_wdigit(*p)) p++;
+    if (p == id || *p != L'/') return 0;
+    tok = p + 1;
+    p = tok;
+    while (*p && *p != L'/') {
+        if (*p == L' ') return 0;
+        p++;
+    }
+    return p > tok;
+}
+
+int discord_validate_webhook_url(const char *url, char *err, size_t err_cap) {
+    URL_COMPONENTS uc;
+    wchar_t wurl[2048];
+    wchar_t host[256];
+    wchar_t path[1024];
+    wchar_t extra[1024];
+    const char *s;
+    size_t i;
+    int host_ok = 0;
+
+    set_err(err, err_cap, "");
+    for (s = url; s && *s && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n'); s++) {
+    }
+    if (!s || !*s) {
+        set_err(err, err_cap, "Enter a Discord webhook URL");
+        return 0;
+    }
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url, -1, wurl, 2048)) {
+        set_err(err, err_cap, "Invalid webhook URL encoding");
+        return 0;
+    }
+
+    memset(&uc, 0, sizeof(uc));
+    uc.dwStructSize = sizeof(uc);
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 1024;
+    uc.lpszExtraInfo = extra;
+    uc.dwExtraInfoLength = 1024;
+    if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
+        set_err(err, err_cap, "Invalid webhook URL");
+        return 0;
+    }
+    if (uc.nScheme != INTERNET_SCHEME_HTTPS) {
+        set_err(err, err_cap, "Webhook URL must start with https://");
+        return 0;
+    }
+    for (i = 0; i < sizeof(DISCORD_HOSTS) / sizeof(DISCORD_HOSTS[0]); i++) {
+        if (_wcsicmp(host, DISCORD_HOSTS[i]) == 0) {
+            host_ok = 1;
+            break;
+        }
+    }
+    if (!host_ok) {
+        set_err(err, err_cap, "Webhook host must be discord.com");
+        return 0;
+    }
+    if (!webhook_path_ok(path)) {
+        set_err(err, err_cap, "Webhook path must be /api/webhooks/<id>/<token>");
+        return 0;
+    }
+    set_err(err, err_cap, "");
+    return 1;
+}
+
 int discord_webhook_send(const char *url, const char *content, const DiscordFile *files, int file_count, char *err,
                          size_t err_cap) {
     URL_COMPONENTS uc;
@@ -162,11 +251,7 @@ int discord_webhook_send(const char *url, const char *content, const DiscordFile
     INTERNET_PORT port;
     DWORD flags;
 
-    set_err(err, err_cap, "");
-    if (!url || !url[0]) {
-        set_err(err, err_cap, "Missing webhook URL");
-        return 0;
-    }
+    if (!discord_validate_webhook_url(url, err, err_cap)) return 0;
     if (file_count < 0) file_count = 0;
     if (file_count > DISCORD_MAX_FILES) file_count = DISCORD_MAX_FILES;
 
@@ -185,10 +270,6 @@ int discord_webhook_send(const char *url, const char *content, const DiscordFile
     uc.dwExtraInfoLength = 1024;
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
         set_err(err, err_cap, "Invalid webhook URL");
-        return 0;
-    }
-    if (uc.nScheme != INTERNET_SCHEME_HTTPS && uc.nScheme != INTERNET_SCHEME_HTTP) {
-        set_err(err, err_cap, "Webhook must be http(s)");
         return 0;
     }
     full_path[0] = 0;

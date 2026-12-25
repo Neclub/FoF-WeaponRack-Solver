@@ -1,4 +1,6 @@
+#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
+#endif
 #include "solver.h"
 #include "hashset.h"
 
@@ -133,61 +135,6 @@ static void format_paste(const WrMove *moves, int count, char *out, size_t cap) 
                  moves[i].dst);
         int n = snprintf(out + used, cap > used ? cap - used : 0, "%s%s", i ? ", " : "", piece);
         if (n > 0) used += (size_t)n;
-    }
-}
-
-static void chunk_paste(const char *paste, WrSolveResult *result) {
-    result->chunk_count = 0;
-    if (!paste[0]) return;
-    size_t plen = strlen(paste);
-    if (plen <= WR_CHUNK_LIMIT) {
-        strncpy(result->chunks[0], paste, sizeof(result->chunks[0]) - 1);
-        result->chunks[0][sizeof(result->chunks[0]) - 1] = 0;
-        result->chunk_count = 1;
-        return;
-    }
-    /* Split on ", " */
-    char buf[WR_PASTE_CAP];
-    strncpy(buf, paste, sizeof(buf) - 1);
-    buf[sizeof(buf) - 1] = 0;
-    char *parts[512];
-    int nparts = 0;
-    char *p = buf;
-    while (p && nparts < 512) {
-        parts[nparts++] = p;
-        char *comma = strstr(p, ", ");
-        if (!comma) break;
-        *comma = 0;
-        p = comma + 2;
-    }
-    char current[WR_CHUNK_LIMIT + 64];
-    current[0] = 0;
-    for (int i = 0; i < nparts && result->chunk_count < WR_MAX_CHUNKS; i++) {
-        char candidate[WR_CHUNK_LIMIT + 64];
-        if (!current[0]) {
-            strncpy(candidate, parts[i], sizeof(candidate) - 1);
-        } else {
-            snprintf(candidate, sizeof(candidate), "%s, %s", current, parts[i]);
-        }
-        candidate[sizeof(candidate) - 1] = 0;
-        if (strlen(candidate) <= WR_CHUNK_LIMIT) {
-            strncpy(current, candidate, sizeof(current) - 1);
-            current[sizeof(current) - 1] = 0;
-        } else {
-            if (current[0]) {
-                strncpy(result->chunks[result->chunk_count], current,
-                        sizeof(result->chunks[0]) - 1);
-                result->chunks[result->chunk_count][sizeof(result->chunks[0]) - 1] = 0;
-                result->chunk_count++;
-            }
-            strncpy(current, parts[i], sizeof(current) - 1);
-            current[sizeof(current) - 1] = 0;
-        }
-    }
-    if (current[0] && result->chunk_count < WR_MAX_CHUNKS) {
-        strncpy(result->chunks[result->chunk_count], current, sizeof(result->chunks[0]) - 1);
-        result->chunks[result->chunk_count][sizeof(result->chunks[0]) - 1] = 0;
-        result->chunk_count++;
     }
 }
 
@@ -461,7 +408,6 @@ int wr_solve(const uint8_t slots[WR_RACKS][WR_SLOTS], WrSolveResult *result) {
     for (int i = 0; i < back_n; i++) result->moves[fwd_n + i] = back_path[i];
 
     format_paste(result->moves, result->move_count, result->paste, sizeof(result->paste));
-    chunk_paste(result->paste, result);
 
     wr_unpack(goal_board, result->final_board);
     fill_labels(result->final_board, result->final_labels);
