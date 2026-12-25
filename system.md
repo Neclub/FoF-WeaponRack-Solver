@@ -1,12 +1,12 @@
 # FoF Weapon Rack Solver — system reference
 
-Version **1.2.0**. Windows desktop helper for the Favor of Fortune (Eriak Zek) weapon-rack mechanic in EverQuest. The app records a 4×4 rack layout, searches for a shortest legal move list, and can watch the EQ chat log, copy a paste string, animate the solution, and optionally post images to a Discord webhook.
+Version **1.3.0**. Windows desktop helper for the Favor of Fortune (Eriak Zek) weapon-rack mechanic in EverQuest. The app records a 4×4 rack layout, searches for a shortest legal move list, and can watch the EQ chat log, copy a paste string, animate the solution, and optionally post images to a Discord webhook.
 
 This document is for people changing the code. Player-facing steps live in `docs/Weapon-Rack-Solver-User-Manual.html`. Release notes live in `CHANGELOG.md`.
 
 ## What the program is
 
-One Win32 process, no installer, no third-party libraries. `WinMain` in `src/app.c` owns the UI. Puzzle search, log parsing, image encoding, Discord upload, and the GitHub update check are separate C modules called from that UI.
+One Win32 process, no installer, no third-party libraries. `WinMain` in `src/app.c` starts the UI, which is split across the `app`, `settings`, `eqlog`, `ui_draw`, `win_*` modules that share `src/app_internal.h`. Puzzle search, log parsing, image encoding, Discord upload, and the GitHub update check are separate C modules called from that UI.
 
 ```
 EQ chat log ──poll──► logmon ──► board (UI)
@@ -42,15 +42,13 @@ A gap entered by hand or read from chat (cell code 4) is **display only**. Befor
 
 Holes are preserved. A layout such as sword, empty, axe is not compacted. Search only removes the current bottom weapon and only inserts directly under the current bottom (or at the top of an empty rack). A hole above the bottom stays until a later placement lands in that slot.
 
-Manual entry refuses a fifth sword, spear, or axe and leaves the board unchanged. A log import does not apply that cap; `wr_validate_counts` then rejects the board and the solve fails with a `Swords n/4`-style message.
+Manual entry refuses a fifth sword, spear, or axe (`Already have 4 Swords`) and leaves the board unchanged. A log import does not apply that cap. Instead, `pull_matches` records each imported rack in `g_log_rack_mask`; once all four bits are set it runs `wr_validate_counts` and shows the `Swords n/4`-style count message. Partial imports (fewer than 4 racks) show no count error. Any manual edit or Clear resets the mask.
 
 ### Move text
 
 Each move is `R<src><Sw|Sp|Ax>>R<dst>` with 1-based rack numbers. Example: `R4Ax>R3` moves an axe from rack 4 onto rack 3.
 
-The full list is comma-space separated in `WrSolveResult.paste`, for example `R2Sw>R1, R3Ax>R4`. The clipboard and the session log use that full string.
-
-`chunk_paste` also splits `paste` on `", "` into pieces of at most **200** characters (`WR_CHUNK_LIMIT`), up to 32 chunks. That split is stored on `WrSolveResult` and is **not read by the UI**. Copy sends the whole paste string.
+`WrSolveResult.paste` holds the full comma-space separated move list, for example `R2Sw>R1, R3Ax>R4`. The clipboard, Copy button, and session log all use that full string; there is no chunked variant.
 
 ## Board encoding
 
@@ -71,7 +69,7 @@ Mono racks used by the goal test:
 
 `wr_is_goal` accepts a board only when the four rack bytes are one empty rack plus all three mono constants.
 
-UI cell codes match the solver except for gaps: `0` empty, `1` Sw, `2` Sp, `3` Ax, `4` gap. Colors: sword blue, spear green, axe orange.
+UI cell codes match the solver except for gaps: `0` empty, `1` Sw, `2` Sp, `3` Ax, `4` gap. Colors: sword blue, spear green, axe amber-orange. Filled slots draw a weapon icon inside the colored border; gaps draw `-`.
 
 Final rack labels (`final_labels`) are `0` Empty, `1` Sword, `2` Spear, `3` Axe, `4` Mixed. Mixed means the rack is not empty and not four of one type.
 
@@ -111,7 +109,7 @@ Limits: `WR_MAX_MOVES` 256. A longer path would be truncated while rebuilding. P
 
 ## Application shell
 
-Almost all product behavior is in `src/app.c`. The window is owner-drawn GDI, not a dialog resource. Main, demo, and codes windows use a hit-test list (`Hit`) rebuilt during paint. Settings and Discord settings use real Win32 controls, subclassed so they match the dark palette.
+Product behavior is split across the modules in the module map below; they share globals and prototypes through `src/app_internal.h`. The window is owner-drawn GDI, not a dialog resource. Main, demo, and codes windows use a hit-test list (`Hit`) rebuilt during paint. Settings and Discord settings use real Win32 controls, subclassed so they match the dark palette.
 
 DPI: per-monitor v2 in `src/wrc.manifest`, plus `SetProcessDpiAwarenessContext` at startup. Layout sizes go through `S(px)`, which scales 96-DPI pixels by the window DPI. Fonts are recreated when DPI changes.
 
@@ -141,11 +139,19 @@ Top to bottom, the main window shows:
 4. Session log file name, and the EQ monitor status (Watching, Idle, last matched token, scan result).
 5. Sw / Sp / Ax counters. Green border at exactly 4, red above 4.
 6. Puzzle board (editable) and, after a solve, the goal board with rack labels.
-7. Weapon buttons (Sword, Spear, Axe, Gap, Undo, Clear, Solve) and the result panel (move count, time, paste, Codes / Demo / Copy).
+7. Weapon buttons (Sword, Spear, Axe, Gap, Undo, Clear, Solve), then either the result panel (move count, time, paste, Codes / Demo / Copy) or, before a solve and when there is room, a status card (`Ready to solve` / `Waiting for weapons` plus the missing counts and the Solve key hint).
 
 Clicking a slot selects it. Placing a weapon writes that cell and advances the selection left-to-right, top-to-bottom, then to the next rack. Arrow keys move the selection. Rack hotkeys jump to the top of that rack. Undo clears the selected cell, or steps backward when it is already empty. Clear wipes the board and logs `clear`.
 
 Default hotkeys (overridable in settings): S sword, D spear, A axe, Space gap, Backspace undo, Enter solve, 1–4 select rack. Bindings apply when the main window is focused. Ctrl and Alt combinations are ignored. Settings captures a new key by clicking the binding and pressing a key; Esc cancels.
+
+### Weapon icons
+
+`src/make_weapons.ps1` (run by `build.bat`) trims the background-free art in `assets\`, scales each weapon to a tuned visible width, and centers it on an equal **256×192** canvas so all three icons scale uniformly. The axe is recolored amber-orange. Output goes to `build\weapon_sword.png`, `weapon_spear.png`, and `weapon_axe.png`, which `src/wrc.rc` embeds as `RCDATA` (`IDR_PNG_SWORD`, `IDR_PNG_SPEAR`, `IDR_PNG_AXE`).
+
+At runtime `src/ui_draw.c` decodes each resource once with WIC into premultiplied `32bppPBGRA` pixels. `icon_bitmap` keeps a **4-slot LRU cache per weapon** (`ICON_CACHE_SLOTS`) of DIB sections already scaled to the requested slot size, and `draw_slot_icon` blits them with `GdiAlphaBlend`. `icons_free_scaled` drops the scaled copies on DPI change. If decoding fails, slots fall back to the `Sw` / `Sp` / `Ax` text labels.
+
+The same `draw_slot` path renders the main window, the Demo window, and the Discord `puzzle.png` / `solve.png` images. `render_demo_gif` sets `g_force_text_slots` while drawing `autosolve.gif` frames so slots use text labels; this keeps the 256-color GIF palette clean instead of dithering the icons.
 
 ### Solve lifecycle
 
@@ -172,7 +178,7 @@ Demo playback uses the same bottom/place rules as the solver (`bottom_index`, `p
 
 ## Log monitor
 
-`src/logmon.c` is a pure parser. File IO and the board update live in `app.c`.
+`src/logmon.c` is a pure parser. File IO, Scan recent, and the board update live in `src/eqlog.c`.
 
 ### Token grammar
 
@@ -210,19 +216,25 @@ Each match updates that rack’s latest slots under `g_lock`, bumps a global seq
 
 ### Scan recent
 
-Reads the last **64 KB** of the configured log (`LOGMON_SCAN_RECENT`), parses it from the start of that window, and applies matches in order. A line split by the 64 KB boundary can be missed or truncated. Status is `Scan found N match(es)` or `Scan - no matches in last 64KB`.
+`scan_file` reads the last **64 KB** of the configured log (`LOGMON_SCAN_RECENT`) line by line and applies matches in order. `scan_tail` is line-aware:
+
+- When the window starts mid-file, it seeks one byte early and skips everything up to the first `\n`, so a partial first line is never parsed (and a window that begins exactly on a line start still keeps that line).
+- A final line without a trailing newline (EQ still writing) is parsed too.
+- A failed `SetFilePointerEx` returns `Cannot seek log` instead of scanning from the wrong place.
+
+If the 64 KB pass finds nothing and the file is larger, it retries once with the last **256 KB** (`LOGMON_SCAN_RETRY`). Status is `Scan found N match(es)` (with ` (last 256KB)` after a retry), `Scan - no matches in recent log (last 256KB)`, or `Scan - no matches in recent log (whole log)` for small files.
 
 ## Discord
 
-`src/discord.c` POSTs `multipart/form-data` to whatever URL is saved. The URL is not validated beyond “non-empty”; it is expected to be a Discord webhook. Nothing is sent when the URL is blank, when every attachment toggle is off, or when a previous send is still running (`g_discord_busy`).
+`src/discord.c` POSTs `multipart/form-data` to the saved webhook URL. `discord_validate_webhook_url` requires `https://`, an exact match against the official host list `DISCORD_HOSTS` (`discord.com`, `discordapp.com`, and their `ptb.` / `canary.` variants; look-alikes such as `discord.com.evil.com` are rejected), and a path of `/api/webhooks/<numeric id>/<token>` (an optional `/api/v<n>/webhooks/...` version segment and query string are allowed). The Discord settings dialog runs it on **Save and Close** and shows the specific error; `discord_webhook_send` runs it again before any network call. Nothing is sent when the URL is blank, when every attachment toggle is off, or when a previous send is still running (`g_discord_busy`).
 
 After a successful solve, `queue_discord_after_solve` renders on the UI thread, then `discord_thread` uploads:
 
 | Toggle | File | Content |
 | --- | --- | --- |
-| Puzzle | `puzzle.png` | Start snapshot (gaps already flattened to empty). |
-| Solve | `solve.png` | Goal board. |
-| Autosolve video | `autosolve.gif` | One frame per move, delay `DEMO_STEP_MS / 10` centiseconds (70). Omitted when there are zero moves. |
+| Puzzle | `puzzle.png` | Start snapshot (gaps already flattened to empty), drawn with weapon icons. |
+| Solve | `solve.png` | Goal board, drawn with weapon icons. |
+| Autosolve video | `autosolve.gif` | One frame per move, delay `DEMO_STEP_MS / 10` centiseconds (70). Text slot labels (`g_force_text_slots`). Omitted when there are zero moves. |
 | Codes | `codes.png` | Move chips. |
 
 Message body is `FoF Weapon Rack Solver` plus a local timestamp. At most four files (`DISCORD_MAX_FILES`). The session log records `discord: sent` or the failure text. A skipped overlapping send is `skipped: send already in progress`.
@@ -233,7 +245,7 @@ PNG encoding uses Windows Imaging Component (`src/imgenc.c`). GDI DIB alpha is f
 
 `src/update.c` GETs `https://api.github.com/repos/Neclub/FoF-WeaponRack-Solver/releases/latest` with WinHTTP, reads `tag_name`, and strips a leading `v`. `update_is_newer` compares dotted `major.minor.patch` numerically. The dialog offers to open `https://github.com/Neclub/FoF-WeaponRack-Solver/releases/latest`. Network errors and “not newer” are silent. The check runs once at startup on a background thread and posts `WM_APP_UPDATE` only when a newer version exists.
 
-`APP_VERSION` in `app.c` and `FILEVERSION` / `PRODUCTVERSION` in `src/wrc.rc` must stay in lockstep. The manifest `assemblyIdentity` version should match too.
+`APP_VERSION` in `src/app_internal.h` and `FILEVERSION` / `PRODUCTVERSION` in `src/wrc.rc` must stay in lockstep. The manifest `assemblyIdentity` version should match too.
 
 ## Settings and files
 
@@ -280,14 +292,13 @@ If `PostMessage` fails, the worker frees the job. Discord failures free the job 
 
 1. Finds `cl`, or loads VS 2022 `vcvars64.bat` from Community, Professional, or BuildTools.
 2. Builds the icon with `src\make_icon.ps1` from `Icon\Medieval Weapon Rack Trio.png` into `build\FoF_WeaponRack_Solver.ico`.
-3. `rc` compiles `src\wrc.rc` (icon, manifest, VERSIONINFO).
-4. `cl /O2 /W3 /std:c17 /D_CRT_SECURE_NO_WARNINGS` compiles `solver.c`, `logmon.c`, `imgenc.c`, `discord.c`, `update.c`, `app.c`.
-5. Links a Windows subsystem EXE with `user32 gdi32 comdlg32 comctl32 dwmapi uxtheme ole32 windowscodecs winhttp shell32`.
-6. Builds and runs `test_solver.exe` and `test_logmon.exe`. The EXE is not produced as “OK” unless both pass.
+3. Builds the weapon icons with `src\make_weapons.ps1 -NoPreview` into `build\weapon_sword.png`, `weapon_spear.png`, `weapon_axe.png`.
+4. `rc` compiles `src\wrc.rc` (icon, weapon PNG `RCDATA`, manifest, VERSIONINFO).
+5. Loops over `SRCS` (`solver logmon imgenc discord update settings eqlog ui_draw win_demo_codes win_settings win_main app`), compiling each with `cl /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS`. To add a module, add it to `SRCS`.
+6. Links a Windows subsystem EXE with `user32 gdi32 comdlg32 comctl32 dwmapi uxtheme ole32 windowscodecs winhttp shell32`.
+7. Builds and runs all 4 test suites: `test_solver.exe`, `test_logmon.exe`, `test_imgenc.exe`, and `test_update.exe`. The build prints `Build OK` only if all pass.
 
-`src/test_imgenc.c` is not part of `build.bat`.
-
-There is no CMake and no package manager. Warnings are `/W3`; a clean build is the bar.
+There is no CMake and no package manager. Warnings are `/W4`; a build with zero warnings is the bar.
 
 Tests to keep:
 
@@ -296,24 +307,38 @@ Tests to keep:
 - A known match-rule-illegal sample does not solve.
 - A solvable mixed layout ends on a goal board.
 - Bad counts do not solve.
+- A board with holes solves, replays legally move by move, fills an original hole, and matches `final_board`.
+- A long board (10+ moves) replays legally and its paste is comma-space formatted.
 - Log parser: default token, EQ line wrapper, four tokens on one line, glued prefix rejected, unknown rack rejected, custom tags, example string `R212`3`.
+- Image encoder: writes a PNG frame and an animated GIF.
+- Update compare: `update_is_newer` on equal, newer, older, `v`-prefixed, short, empty, and invalid versions.
+- Discord URL: `discord_validate_webhook_url` accepts official webhook URLs and rejects wrong scheme, host, path, and blank input; `discord_webhook_send` validates before sending.
 
 ## Module map
 
 | File | Responsibility |
 | --- | --- |
-| `src/app.c` | WinMain, all windows, settings, log IO, solve/demo/discord orchestration, GDI drawing. |
+| `src/app_internal.h` | Shared UI globals, constants (`APP_VERSION`, `SETTINGS_NAME`, timers, colors), structs, and prototypes for the app modules. |
+| `src/app.c` | `WinMain`, global definitions, window class registration, solve thread and result handling, Discord queue/thread, update check. |
+| `src/settings.c` | Root/log paths, session log, INI load/save, hotkey names and defaults. |
+| `src/eqlog.c` | EQ log live watch, Scan recent, applying matched racks to the board (`pull_matches`, `g_log_rack_mask`). |
+| `src/ui_draw.c` | Fonts, DPI scaling, hit testing, buttons, slots, weapon icon decode/cache/blend, PNG/GIF renders for Discord. |
+| `src/win_demo_codes.c` | Demo and Codes windows. |
+| `src/win_settings.c` | Settings and Discord settings dialogs (dark-themed Win32 controls, hotkey capture, webhook validation on save). |
+| `src/win_main.c` | Main window paint/layout, manual entry, keyboard and mouse handling, copy. |
 | `src/solver.c`, `solver.h` | Validation, pack/unpack, bidirectional BFS, paste formatting. |
 | `src/hashset.h` | Header-only board map used only by the solver. |
 | `src/logmon.c`, `logmon.h` | Tag config and line parser. No Win32. |
 | `src/imgenc.c`, `imgenc.h` | PNG via WIC, animated GIF. |
-| `src/discord.c`, `discord.h` | Multipart webhook POST via WinHTTP. |
+| `src/discord.c`, `discord.h` | Webhook URL validation and multipart webhook POST via WinHTTP. |
 | `src/update.c`, `update.h` | Latest-release check and version compare. |
-| `src/wrc.rc`, `wrc.manifest`, `wrc_res.h` | Version resource, DPI manifest, icon id. |
-| `src/test_solver.c`, `test_logmon.c` | Console tests run by `build.bat`. |
+| `src/wrc.rc`, `wrc.manifest`, `wrc_res.h` | Version resource, weapon PNG `RCDATA`, DPI manifest, resource ids. |
+| `src/make_icon.ps1` | Builds the multi-size app `.ico`. |
+| `src/make_weapons.ps1` | Builds the equalized 256×192 weapon PNGs from `assets\`. |
+| `src/test_solver.c`, `test_logmon.c`, `test_imgenc.c`, `test_update.c` | Console tests run by `build.bat` (solver, parser, image encoder, update compare + Discord URL validation). |
 | `build.bat`, `start.bat` | Compile, test, optional launch. |
 
-`app.c` is the only translation unit that knows about windows. Keep `solver` and `logmon` free of Win32 so the console tests stay host-independent.
+Only the app modules (`app.c`, `settings.c`, `eqlog.c`, `ui_draw.c`, `win_*.c`) know about windows. Keep `solver` and `logmon` free of Win32 so the console tests stay host-independent.
 
 ## Invariants
 
@@ -324,7 +349,7 @@ When changing behavior, these are the ones that are easy to break:
 3. **Gaps are empty at solve time.** Do not teach the solver a fifth weapon code.
 4. **Shortest path.** The search is unweighted BFS. Do not turn it into a heuristic that can skip a shorter solution unless that is an explicit product change. The immediate-undo skip is safe only because that neighbor is the parent.
 5. **Stale results.** Any board mutation increments `g_board_gen`. Applying a solve whose generation does not match drops it.
-6. **Log tail, not the whole file.** Live watch starts at EOF. Historical codes need Scan recent, and only the last 64 KB.
+6. **Log tail, not the whole file.** Live watch starts at EOF. Historical codes need Scan recent, which reads the last 64 KB and falls back to the last 256 KB only when that finds nothing.
 7. **Parser boundaries.** A token needs a non-identifier character before it and a delimiter after the four codes. Longest tag wins.
 8. **Version triple.** `APP_VERSION`, `wrc.rc` file/product version, and the manifest version move together. The update check compares against `APP_VERSION`.
 9. **Clipboard and network stay optional.** Solving must still work with no log path and no webhook. Discord and the update check must not block the UI thread.

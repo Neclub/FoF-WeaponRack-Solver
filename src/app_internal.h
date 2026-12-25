@@ -40,7 +40,7 @@
 #include "update.h"
 
 #define APP_TITLE "FoF Weapon Rack Solver"
-#define APP_VERSION "1.2.0"
+#define APP_VERSION "1.3.0"
 #define SETTINGS_NAME "FoF_WeaponRack_Solver_settings.ini"
 
 #define ID_TIMER_TOPMOST 1

@@ -10,8 +10,8 @@ IDR_PNG_AXE   RCDATA "..\\build\\weapon_axe.png"
 1 24 "wrc.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION    1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION    1,3,0,0
+PRODUCTVERSION 1,3,0,0
 FILEFLAGSMASK  VS_FFI_FILEFLAGSMASK
 FILEFLAGS      0
 FILEOS         VOS_NT_WINDOWS32
@@ -24,12 +24,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Neclub"
             VALUE "FileDescription",  "FoF Weapon Rack Solver - EverQuest Favor of Fortune raid helper"
-            VALUE "FileVersion",      "1.2.0"
+            VALUE "FileVersion",      "1.3.0"
             VALUE "InternalName",     "FoF_WeaponRack_Solver"
             VALUE "LegalCopyright",   "Copyright (c) Neclub"
             VALUE "OriginalFilename", "FoF_WeaponRack_Solver.exe"
             VALUE "ProductName",      "FoF Weapon Rack Solver"
-            VALUE "ProductVersion",   "1.2.0"
+            VALUE "ProductVersion",   "1.3.0"
         END
     END
     BLOCK "VarFileInfo"

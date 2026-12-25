@@ -128,7 +128,7 @@
 <body>
 
 <h1>FoF Weapon Rack Solver</h1>
-<p class="subtitle">User Manual</p>
+<p class="subtitle">User Manual — Version 1.3.0</p>
 <p>This guide explains how to install, configure, and use <b>FoF Weapon Rack Solver</b> — a Windows desktop app that builds EverQuest weapon-rack puzzles, finds a shortest solution, and can watch your EQ log for rack codes from chat.</p>
 
 <h2>1. Table of contents</h2>
@@ -198,7 +198,7 @@
 <h2>4. Starting the app</h2>
 <ol>
   <li>Run <span class="mono">start.bat</span> (build + launch) or open <span class="mono">build\FoF_WeaponRack_Solver.exe</span> directly after a successful build.</li>
-  <li>The main window title is <b>FoF Weapon Rack Solver</b>.</li>
+  <li>The main window title is <b>FoF Weapon Rack Solver 1.3.0</b> (the version number is also shown in the in-app header).</li>
   <li>By default the window stays <b>On top</b> of other windows so you can keep it over EverQuest.</li>
 </ol>
 
@@ -233,7 +233,7 @@
   </tr>
   <tr>
     <td><b>Puzzle / Solved boards</b></td>
-    <td>Left board is the editable puzzle. Right board shows the solved layout after a successful solve (mono racks labeled).</td>
+    <td>Left board is the editable puzzle. Right board shows the solved layout after a successful solve (mono racks labeled). Each filled slot shows a weapon icon with a colored border: <b>Sword</b> (blue), <b>Spear</b> (green), <b>Axe</b> (amber-orange). Gaps show a dash (<span class="mono">-</span>).</td>
   </tr>
   <tr>
     <td><b>Action buttons</b></td>
@@ -250,8 +250,9 @@
   <li>Click a slot on the left <b>Puzzle</b> board to select it (selection highlight moves as you type or click buttons).</li>
   <li>Place weapons with the buttons or shortcuts:
     <ul>
-      <li><b>Sword</b> / <b>Spear</b> / <b>Axe</b> — put that weapon in the selected slot.</li>
-      <li><b>Gap</b> — mark an empty slot (shown as a dash). Gaps count as empty for solving.</li>
+      <li><b>Sword</b> / <b>Spear</b> / <b>Axe</b> — put that weapon in the selected slot. The slot shows the weapon icon with a blue (Sword), green (Spear), or amber-orange (Axe) border.</li>
+      <li><b>Gap</b> — mark an empty slot (shown as a dash, <span class="mono">-</span>). Gaps count as empty for solving.</li>
+      <li>A fifth weapon of any type is refused with a red message such as <b>Already have 4 Swords</b>; the board is left unchanged.</li>
       <li>After placing, the selection advances to the next slot (and next rack when a rack is full).</li>
     </ul>
   </li>
@@ -356,9 +357,11 @@
 <h2>11. Scan Recent</h2>
 <p>When a log path is set, the main window shows <b>Scan recent</b>.</p>
 <ul>
-  <li>Reads roughly the <b>last 64 KB</b> of the log file.</li>
+  <li>Reads the <b>last 64 KB</b> of the log file, line by line. If the read starts in the middle of a line, that partial first line is skipped so a cut-off code is never applied. The final line is read even if EQ has not written its trailing newline yet.</li>
+  <li>If the last 64 KB has no matches, the scan automatically retries with the <b>last 256 KB</b>.</li>
   <li>Parses any matching rack tokens and applies them to the board (latest match per rack wins as lines are processed).</li>
-  <li>Status becomes <b>Scan found N match(es)</b> or <b>Scan - no matches in last 64KB</b>.</li>
+  <li>Status becomes <b>Scan found N match(es)</b> (with <b>(last 256KB)</b> when the retry was used), or <b>Scan - no matches in recent log</b>.</li>
+  <li>If imported racks do not add up to 4 Swords, 4 Spears, and 4 Axes, the count error waits until all 4 racks have been imported.</li>
 </ul>
 <p>Use this if someone already posted the racks before you turned on the monitor, or if you missed the live lines.</p>
 
@@ -400,7 +403,7 @@
 
 <ol>
   <li>In Discord, create an Incoming Webhook for the channel you want.</li>
-  <li>In Settings → <b>Discord webhook...</b>, paste the webhook URL.</li>
+  <li>In Settings → <b>Discord webhook...</b>, paste the webhook URL. It must look like <span class="mono">https://discord.com/api/webhooks/&lt;id&gt;/&lt;token&gt;</span> (official Discord hosts such as <span class="mono">canary.discord.com</span> and <span class="mono">discordapp.com</span> are also accepted). Other URLs are rejected with a message explaining what is wrong.</li>
   <li>Choose what to send (any combination):
     <ul>
       <li><b>Puzzle</b> — PNG of the starting board</li>
@@ -538,7 +541,7 @@ If your raid uses different digits or tags, change them under Settings → Log s
 <p>You can also open Google Docs first, choose <b>File</b> → <b>Open</b> → <b>Upload</b>, and select the same <span class="mono">.docx</span> file.</p>
 <p>An HTML twin of this manual is also available for reference; prefer the <span class="mono">.docx</span> for Google Docs import.</p>
 
-<p class="footer">FoF Weapon Rack Solver — User Manual.</p>
+<p class="footer">FoF Weapon Rack Solver — User Manual, version 1.3.0.</p>
 
 </body>
 </html>

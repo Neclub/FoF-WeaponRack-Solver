@@ -469,9 +469,11 @@ void draw_racks(HDC hdc, HWND hwnd, int x, int y, int width, int slot_h, const u
         if (highlight) {
             int lab = g_result.final_labels[r];
             const char *abbr = lab == 1 ? "Sw" : lab == 2 ? "Sp" : lab == 3 ? "Ax" : "";
-            if (abbr[0])
-                snprintf(caption, sizeof(caption), "Rack %d  %s", r + 1, abbr);
-            else
+            if (abbr[0]) {
+                snprintf(caption, sizeof(caption), "Rack %d %s", r + 1, abbr);
+                if (text_span(hdc, g_font_bold, caption) > rack_w - S(6))
+                    snprintf(caption, sizeof(caption), "R%d %s", r + 1, abbr);
+            } else
                 snprintf(caption, sizeof(caption), "Rack %d", r + 1);
             draw_text(hdc, title, caption, lab == 1   ? COL_SW
                                             : lab == 2 ? COL_SP

@@ -1,6 +1,6 @@
 # FoF Weapon Rack Solver
 
-**Version 1.2**
+**Version 1.3.0**
 
 Helper for the **Favor of Fortune – Eriak Zek** raid in EverQuest. During the weapon-rack mechanic, you need to sort axes, swords, and spears across four racks. This app takes the current rack layout (typed in by hand or read from the EQ log), finds a short sequence of moves to finish the puzzle, and can show demos, codes, and optional Discord posts.
 
@@ -9,6 +9,52 @@ Helper for the **Favor of Fortune – Eriak Zek** raid in EverQuest. During the 
 ## Download
 
 [Latest build](https://github.com/Neclub/FoF-WeaponRack-Solver/releases/latest) — download `FoF_WeaponRack_Solver.exe` only from the [official GitHub releases](https://github.com/Neclub/FoF-WeaponRack-Solver/releases/latest).
+
+## Features
+
+- **Visual racks** — Sword, Spear, and Axe icons with colored borders, so the puzzle and the solved goal are easy to read at a glance.
+- **Fast manual entry** — type the whole board with the keyboard or click slots and buttons with the mouse. The app refuses a fifth Sword, Spear, or Axe.
+- **EverQuest log watch (optional)** — reads rack lines from your EQ chat log as they appear, or press **Scan recent** to pull the latest layout from the log.
+- **Shortest solution, guaranteed** — a bidirectional breadth-first search finds the fewest legal moves.
+- **Demo and Codes windows** — animated move-by-move playback and a color-coded list of move codes.
+- **Discord uploads (optional)** — post puzzle/solution PNGs and an animated GIF to a Discord webhook you configure.
+- **Update check** — on startup, the app tells you when a newer GitHub release is available.
+
+## Quick Start (3 steps)
+
+1. **Enter the 4 racks.** Type `A` (axe), `S` (sword), `D` (spear), or `Space` (gap) for each slot, or turn on EQ log monitoring in **Settings**.
+2. **Solve.** Press `Enter` (or turn on **Auto solve**). The shortest move list is computed and copied to your clipboard automatically.
+3. **Use it.** Paste the moves into EQ chat, or step through them in the **Demo** or **Codes** windows.
+
+## Default Hotkeys
+
+All bindings can be changed in **Settings**.
+
+| Key | Action |
+| --- | --- |
+| `A` | Place Axe |
+| `S` | Place Sword |
+| `D` | Place Spear |
+| `Space` | Place gap (empty slot) |
+| `Backspace` | Undo last slot |
+| `1`–`4` | Jump to rack 1–4 |
+| Arrow keys | Move the selected slot |
+| `Enter` | Solve |
+
+## Build from Source
+
+Install **Visual Studio 2022** with the **Desktop development with C++** workload, then run:
+
+```bat
+build.bat
+```
+
+The script builds the app icon and weapon icons, compiles with `/W4`, and runs all 4 unit test suites. The finished program is `build\FoF_WeaponRack_Solver.exe`.
+
+## Manual
+
+- [User Manual (HTML)](docs/Weapon-Rack-Solver-User-Manual.html)
+- [User Manual (DOCX)](docs/Weapon-Rack-Solver-User-Manual.docx)
 
 ## Antivirus / false positives
 
@@ -21,10 +67,6 @@ Some antivirus scanners may flag this EXE. That is a common false positive for s
 
 The project is open source. Prefer the GitHub release binary. If Windows SmartScreen or your AV blocks it, allow / unblock that specific file, or build from source with `build.bat`.
 
-Current release scan: [VirusTotal report](https://www.virustotal.com/gui/file/42e65aecc0bd1e8b779c7794ee265f334d5081289d831ec1699836995b671176?nocache=1).
+v1.2.0 release scan: [VirusTotal report](https://www.virustotal.com/gui/file/42e65aecc0bd1e8b779c7794ee265f334d5081289d831ec1699836995b671176?nocache=1). Maintainers refresh this link after publishing `v1.3.0` on GitHub Releases.
 
 Maintainers: see [docs/false-positive-reporting.md](docs/false-positive-reporting.md) for vendor submission steps after a release.
-
-## Manual
-
-[Weapon Rack Solver User Manual](docs/Weapon-Rack-Solver-User-Manual.docx)
