@@ -9,6 +9,8 @@ set TEST_OUT=build\test_solver.exe
 set TEST_LM=build\test_logmon.exe
 set TEST_IMG=build\test_imgenc.exe
 set TEST_UPD=build\test_update.exe
+set "CFLAGS=/nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS"
+set "SRCS=solver logmon imgenc discord update settings eqlog ui_draw win_demo_codes win_settings win_main app"
 
 where cl >nul 2>&1
 if %ERRORLEVEL%==0 goto :compile
@@ -45,30 +47,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File src\make_weapons.ps1 -NoPrev
 if errorlevel 1 goto :fail
 
 echo Building with cl...
+if exist build\*.obj del /q build\*.obj 2>nul
 rc /nologo /fo build\FoF_WeaponRack_Solver.res src\wrc.rc
 if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /c /Fo:build\solver.obj src\solver.c
-if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /c /Fo:build\logmon.obj src\logmon.c
-if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /c /Fo:build\imgenc.obj src\imgenc.c
-if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /c /Fo:build\discord.obj src\discord.c
-if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /c /Fo:build\update.obj src\update.c
-if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /c /Fo:build\app.obj src\app.c
-if errorlevel 1 goto :fail
-cl /nologo /Fe:%OUT% build\app.obj build\solver.obj build\logmon.obj build\imgenc.obj build\discord.obj build\update.obj build\FoF_WeaponRack_Solver.res /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comdlg32.lib comctl32.lib dwmapi.lib uxtheme.lib ole32.lib windowscodecs.lib winhttp.lib shell32.lib
+for %%M in (%SRCS%) do (
+  cl %CFLAGS% /c /Fo:build\%%M.obj src\%%M.c
+  if errorlevel 1 goto :fail
+)
+cl /nologo /Fe:%OUT% build\*.obj build\FoF_WeaponRack_Solver.res /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comdlg32.lib comctl32.lib dwmapi.lib uxtheme.lib ole32.lib windowscodecs.lib winhttp.lib shell32.lib
 if errorlevel 1 goto :fail
 
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /Fe:%TEST_OUT% src\test_solver.c src\solver.c
+if exist build\*.obj del /q build\*.obj 2>nul
+cl %CFLAGS% /Fo:build\ /Fe:%TEST_OUT% src\test_solver.c src\solver.c
 if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /Fe:%TEST_LM% src\test_logmon.c src\logmon.c
+cl %CFLAGS% /Fo:build\ /Fe:%TEST_LM% src\test_logmon.c src\logmon.c
 if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /Fe:%TEST_IMG% src\test_imgenc.c src\imgenc.c /link ole32.lib windowscodecs.lib
+cl %CFLAGS% /Fo:build\ /Fe:%TEST_IMG% src\test_imgenc.c src\imgenc.c /link ole32.lib windowscodecs.lib
 if errorlevel 1 goto :fail
-cl /nologo /O2 /W4 /std:c17 /D_CRT_SECURE_NO_WARNINGS /Fe:%TEST_UPD% src\test_update.c src\update.c src\discord.c /link winhttp.lib
+cl %CFLAGS% /Fo:build\ /Fe:%TEST_UPD% src\test_update.c src\update.c src\discord.c /link winhttp.lib
 if errorlevel 1 goto :fail
 del /q *.obj 2>nul
 if exist src\*.obj del /q src\*.obj 2>nul
