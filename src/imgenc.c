@@ -166,21 +166,33 @@ static int color_dist2(Rgb a, Rgb b) {
     return dr * dr + dg * dg + db * db;
 }
 
+typedef struct {
+    uint32_t key;
+    Rgb c;
+    int count;
+    uint8_t used;
+    uint8_t picked;
+} PalEntry;
+
+static int cmp_pal_entry_desc(const void *a, const void *b) {
+    const PalEntry *ea = *(const PalEntry *const *)a;
+    const PalEntry *eb = *(const PalEntry *const *)b;
+    if (eb->count != ea->count) return (eb->count > ea->count) ? 1 : -1;
+    if (ea->key != eb->key) return (ea->key < eb->key) ? -1 : 1;
+    return 0;
+}
+
 static int build_palette(const uint8_t *const *frames, int frame_count, int width, int height, int stride, Rgb *pal,
                          int *pal_count) {
-    enum { HASH_CAP = 4096 };
-    typedef struct {
-        uint32_t key;
-        Rgb c;
-        int count;
-        int used;
-    } Entry;
-    Entry *table;
-    Entry **list;
+    enum { HASH_CAP = 65536 };
+    static const int thresholds[4] = {18 * 18, 8 * 8, 3 * 3, 0};
+    PalEntry *table;
+    PalEntry **list;
     int unique = 0;
-    int f, y, x, i, j, n;
+    int out_n = 0;
+    int f, y, x, i, j, n, pass;
 
-    table = (Entry *)calloc(HASH_CAP, sizeof(Entry));
+    table = (PalEntry *)calloc(HASH_CAP, sizeof(PalEntry));
     if (!table) return 0;
 
     for (f = 0; f < frame_count; f++) {
@@ -189,11 +201,11 @@ static int build_palette(const uint8_t *const *frames, int frame_count, int widt
             const uint8_t *p = row + (size_t)y * (size_t)stride;
             for (x = 0; x < width; x++, p += 4) {
                 uint32_t key = rgb_key(p[2], p[1], p[0]);
-                uint32_t slot = key % HASH_CAP;
+                uint32_t slot = ((key * 2654435761u) >> 16) & (HASH_CAP - 1);
                 for (i = 0; i < HASH_CAP; i++) {
-                    uint32_t idx = (slot + (uint32_t)i) % HASH_CAP;
+                    uint32_t idx = (slot + (uint32_t)i) & (HASH_CAP - 1);
                     if (!table[idx].used) {
-                        if (unique >= HASH_CAP) break;
+                        if (unique >= HASH_CAP - 1) break;
                         table[idx].used = 1;
                         table[idx].key = key;
                         table[idx].c.r = p[2];
@@ -212,7 +224,7 @@ static int build_palette(const uint8_t *const *frames, int frame_count, int widt
         }
     }
 
-    list = (Entry **)malloc(sizeof(Entry *) * (size_t)(unique > 0 ? unique : 1));
+    list = (PalEntry **)malloc(sizeof(PalEntry *) * (size_t)(unique > 0 ? unique : 1));
     if (!list) {
         free(table);
         return 0;
@@ -221,17 +233,30 @@ static int build_palette(const uint8_t *const *frames, int frame_count, int widt
     for (i = 0; i < HASH_CAP; i++) {
         if (table[i].used) list[n++] = &table[i];
     }
-    for (i = 1; i < n; i++) {
-        Entry *key = list[i];
-        j = i - 1;
-        while (j >= 0 && list[j]->count < key->count) {
-            list[j + 1] = list[j];
-            j--;
+    if (n > 1) qsort(list, (size_t)n, sizeof(PalEntry *), cmp_pal_entry_desc);
+
+    /* Multi-pass distance selection keeps distinct icon/highlight colors before fine shades. */
+    for (pass = 0; pass < 4 && out_n < 256; pass++) {
+        int min_d2 = thresholds[pass];
+        for (i = 0; i < n && out_n < 256; i++) {
+            int too_close = 0;
+            if (list[i]->picked) continue;
+            if (min_d2 > 0) {
+                for (j = 0; j < out_n; j++) {
+                    if (color_dist2(list[i]->c, pal[j]) < min_d2) {
+                        too_close = 1;
+                        break;
+                    }
+                }
+            }
+            if (!too_close) {
+                list[i]->picked = 1;
+                pal[out_n++] = list[i]->c;
+            }
         }
-        list[j + 1] = key;
     }
-    *pal_count = n < 256 ? n : 256;
-    for (i = 0; i < *pal_count; i++) pal[i] = list[i]->c;
+
+    *pal_count = out_n;
     free(list);
     free(table);
     if (*pal_count < 2) {
@@ -417,24 +442,45 @@ int imgenc_gif_bgra(const uint8_t *const *frames, int frame_count, int width, in
         !buf_u8(&buf, 0x03) || !buf_u8(&buf, 0x01) || !buf_u16le(&buf, 0) || !buf_u8(&buf, 0x00))
         goto done;
 
-    for (f = 0; f < frame_count; f++) {
-        const uint8_t *row = frames[f];
-        for (y = 0; y < height; y++) {
-            const uint8_t *p = row + (size_t)y * (size_t)stride;
-            for (x = 0; x < width; x++, p += 4) {
-                Rgb c = {p[2], p[1], p[0]};
-                indexed[y * width + x] = (uint8_t)nearest_pal(c, pal, pal_count);
+    {
+        typedef struct {
+            uint32_t key;
+            uint8_t idx;
+            uint8_t valid;
+        } PalMemo;
+        PalMemo memo[4096];
+        memset(memo, 0, sizeof(memo));
+
+        for (f = 0; f < frame_count; f++) {
+            const uint8_t *row = frames[f];
+            for (y = 0; y < height; y++) {
+                const uint8_t *p = row + (size_t)y * (size_t)stride;
+                for (x = 0; x < width; x++, p += 4) {
+                    uint32_t key = rgb_key(p[2], p[1], p[0]);
+                    uint32_t ms = ((key * 2654435761u) >> 20) & 4095u;
+                    uint8_t idx;
+                    if (memo[ms].valid && memo[ms].key == key) {
+                        idx = memo[ms].idx;
+                    } else {
+                        Rgb c = {p[2], p[1], p[0]};
+                        idx = (uint8_t)nearest_pal(c, pal, pal_count);
+                        memo[ms].key = key;
+                        memo[ms].idx = idx;
+                        memo[ms].valid = 1;
+                    }
+                    indexed[y * width + x] = idx;
+                }
             }
+            /* Graphic Control Extension */
+            if (!buf_u8(&buf, 0x21) || !buf_u8(&buf, 0xf9) || !buf_u8(&buf, 0x04) || !buf_u8(&buf, 0x00) ||
+                !buf_u16le(&buf, (uint16_t)delay_cs) || !buf_u8(&buf, 0x00) || !buf_u8(&buf, 0x00))
+                goto done;
+            /* Image Descriptor */
+            if (!buf_u8(&buf, 0x2c) || !buf_u16le(&buf, 0) || !buf_u16le(&buf, 0) || !buf_u16le(&buf, (uint16_t)width) ||
+                !buf_u16le(&buf, (uint16_t)height) || !buf_u8(&buf, 0x00))
+                goto done;
+            if (!gif_lzw_encode(indexed, width, height, min_code, &buf)) goto done;
         }
-        /* Graphic Control Extension */
-        if (!buf_u8(&buf, 0x21) || !buf_u8(&buf, 0xf9) || !buf_u8(&buf, 0x04) || !buf_u8(&buf, 0x00) ||
-            !buf_u16le(&buf, (uint16_t)delay_cs) || !buf_u8(&buf, 0x00) || !buf_u8(&buf, 0x00))
-            goto done;
-        /* Image Descriptor */
-        if (!buf_u8(&buf, 0x2c) || !buf_u16le(&buf, 0) || !buf_u16le(&buf, 0) || !buf_u16le(&buf, (uint16_t)width) ||
-            !buf_u16le(&buf, (uint16_t)height) || !buf_u8(&buf, 0x00))
-            goto done;
-        if (!gif_lzw_encode(indexed, width, height, min_code, &buf)) goto done;
     }
     if (!buf_u8(&buf, 0x3b)) goto done;
 

@@ -448,7 +448,7 @@ void draw_slot(HDC hdc, RECT r, uint8_t cell, COLORREF border_override, int use_
     if (use_override) border = border_override;
     fill_round(hdc, r, S(6), fill, border);
     if (!g_draw) return;
-    if (cell >= 1 && cell <= 3 && !g_force_text_slots && draw_slot_icon(hdc, r, cell)) return;
+    if (cell >= 1 && cell <= 3 && draw_slot_icon(hdc, r, cell)) return;
     label = cell == 1 ? "Sw" : cell == 2 ? "Sp" : cell == 3 ? "Ax" : cell == 4 ? "-" : "";
     draw_text(hdc, r, label, text, g_font_bold, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
@@ -824,7 +824,7 @@ int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int move_cou
     pad = S(16);
     width = S(640);
     slot_h = S(50);
-    title_h = S(28);
+    title_h = S(52);
     racks_h = S(22) + S(5) + slot_h * 4 + S(6) * 3 + S(5);
     if (!offscreen_begin(&o, width + pad * 2, title_h + racks_h + pad * 2)) return 0;
     frame_bytes = o.stride * o.h;
@@ -847,16 +847,32 @@ int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int move_cou
     g_draw = 1;
     memcpy(board, start, sizeof(board));
     g_demo_hl = 0;
-    /* The 256-color GIF palette keeps text slots crisp; icons would dither. */
-    g_force_text_slots = 1;
     {
         int made = 0;
         for (i = 0; i < frame_count; i++) {
             RECT title_r;
+            RECT status_r;
             RECT rc = {0, 0, o.w, o.h};
+            char status[128];
             FillRect(o.hdc, &rc, g_br_bg);
-            title_r = rect_xywh(pad, pad, width, title_h);
-            draw_text(o.hdc, title_r, "Autosolve", COL_TEXT, g_font_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            title_r = rect_xywh(pad, pad, width, S(26));
+            draw_text(o.hdc, title_r, "Solution demo", COL_TEXT, g_font_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if (move_count <= 0) {
+                snprintf(status, sizeof(status), "No moves");
+            } else if (i == 0) {
+                snprintf(status, sizeof(status), "Start - %d move%s", move_count, move_count == 1 ? "" : "s");
+            } else {
+                WrMove pm = moves[i - 1];
+                if (i == move_count)
+                    snprintf(status, sizeof(status), "Done - Move %d/%d - R%d%s>R%d", i, move_count, pm.src,
+                             wr_code_abbrev(pm.code), pm.dst);
+                else
+                    snprintf(status, sizeof(status), "Move %d/%d - R%d%s>R%d", i, move_count, pm.src,
+                             wr_code_abbrev(pm.code), pm.dst);
+            }
+            status_r = rect_xywh(pad, pad + S(26), width, S(22));
+            draw_text(o.hdc, status_r, status, COL_FOCUS, g_font_bold,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             draw_racks(o.hdc, NULL, pad, pad + title_h, width, slot_h, board, 0, 0);
             force_opaque_alpha(o.bits, o.w, o.h, o.stride);
             memcpy(frames[i], o.bits, (size_t)frame_bytes);
@@ -873,7 +889,6 @@ int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int move_cou
         }
         frame_count = made;
     }
-    g_force_text_slots = 0;
     g_draw = saved_draw;
     g_demo_hl = saved_hl;
     g_demo_from_r = saved_fr;
@@ -887,7 +902,6 @@ int render_demo_gif(const uint8_t start[4][4], const WrMove *moves, int move_cou
     ok = imgenc_gif_bgra((const uint8_t *const *)frames, frame_count, o.w, o.h, o.stride, delay_cs, out, out_len);
 
 done:
-    g_force_text_slots = 0;
     if (frames) {
         for (i = 0; i < frame_count; i++) free(frames[i]);
         free(frames);

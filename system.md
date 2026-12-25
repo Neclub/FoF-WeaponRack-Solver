@@ -151,7 +151,7 @@ Default hotkeys (overridable in settings): S sword, D spear, A axe, Space gap, B
 
 At runtime `src/ui_draw.c` decodes each resource once with WIC into premultiplied `32bppPBGRA` pixels. `icon_bitmap` keeps a **4-slot LRU cache per weapon** (`ICON_CACHE_SLOTS`) of DIB sections already scaled to the requested slot size, and `draw_slot_icon` blits them with `GdiAlphaBlend`. `icons_free_scaled` drops the scaled copies on DPI change. If decoding fails, slots fall back to the `Sw` / `Sp` / `Ax` text labels.
 
-The same `draw_slot` path renders the main window, the Demo window, and the Discord `puzzle.png` / `solve.png` images. `render_demo_gif` sets `g_force_text_slots` while drawing `autosolve.gif` frames so slots use text labels; this keeps the 256-color GIF palette clean instead of dithering the icons.
+The same `draw_slot` path renders the main window, the Demo window, and all Discord board attachments (`puzzle.png`, `solve.png`, and `autosolve.gif`).
 
 ### Solve lifecycle
 
@@ -234,12 +234,12 @@ After a successful solve, `queue_discord_after_solve` renders on the UI thread, 
 | --- | --- | --- |
 | Puzzle | `puzzle.png` | Start snapshot (gaps already flattened to empty), drawn with weapon icons. |
 | Solve | `solve.png` | Goal board, drawn with weapon icons. |
-| Autosolve video | `autosolve.gif` | One frame per move, delay `DEMO_STEP_MS / 10` centiseconds (70). Text slot labels (`g_force_text_slots`). Omitted when there are zero moves. |
+| Autosolve video | `autosolve.gif` | Start frame plus one frame per move, delay `DEMO_STEP_MS / 10` centiseconds (70), drawn with weapon icons, `Solution demo` title, and per-move step caption. Omitted when there are zero moves. |
 | Codes | `codes.png` | Move chips. |
 
 Message body is `FoF Weapon Rack Solver` plus a local timestamp. At most four files (`DISCORD_MAX_FILES`). The session log records `discord: sent` or the failure text. A skipped overlapping send is `skipped: send already in progress`.
 
-PNG encoding uses Windows Imaging Component (`src/imgenc.c`). GDI DIB alpha is forced to opaque first; Discord rejects a fully transparent PNG. GIF is a hand-written GIF89a encoder: a shared palette across frames, then LZW. `imgenc_free` releases those buffers.
+PNG encoding uses Windows Imaging Component (`src/imgenc.c`). GDI DIB alpha is forced to opaque first; Discord rejects a fully transparent PNG. GIF is a hand-written GIF89a encoder: a diversity-aware shared 256-color palette across frames (multi-pass distance + frequency selection so anti-aliased weapon icons and highlight borders stay crisp), then LZW. `imgenc_free` releases those buffers.
 
 ## Update check
 

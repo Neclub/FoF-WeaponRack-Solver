@@ -70,7 +70,6 @@ int g_demo_playing;
 int g_demo_hl;
 int g_demo_from_r, g_demo_from_s, g_demo_to_r, g_demo_to_s;
 unsigned int g_log_rack_mask = 0;
-int g_force_text_slots = 0;
 
 HFONT g_font;
 HFONT g_font_bold;

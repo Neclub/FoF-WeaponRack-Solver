@@ -85,6 +85,48 @@ int main(void) {
         imgenc_free(png);
     }
 
+    /* Verify diversity palette keeps a small bright accent amid >1000 dark gradient shades */
+    {
+        const int gw = 64, gh = 32;
+        uint8_t *gbuf = (uint8_t *)malloc((size_t)gw * gh * 4);
+        const uint8_t *gptrs[1];
+        uint8_t *ggif = NULL;
+        size_t gglen = 0;
+        int found_accent = 0;
+        if (!gbuf) return 1;
+        gptrs[0] = gbuf;
+        for (y = 0; y < gh; y++) {
+            for (x = 0; x < gw; x++) {
+                uint8_t *p = gbuf + ((size_t)y * gw + x) * 4;
+                p[0] = (uint8_t)(x & 63);
+                p[1] = (uint8_t)(y & 31);
+                p[2] = (uint8_t)((x + y) & 31);
+                p[3] = 255;
+            }
+        }
+        /* Tiny 2-pixel bright orange accent that raw frequency top-256 would drop */
+        gbuf[0] = 40;  gbuf[1] = 140; gbuf[2] = 245; gbuf[3] = 255;
+        gbuf[4] = 40;  gbuf[5] = 140; gbuf[6] = 245; gbuf[7] = 255;
+        if (!imgenc_gif_bgra(gptrs, 1, gw, gh, gw * 4, 10, &ggif, &gglen) || !ggif || gglen < 13 + 768) {
+            printf("diversity gif encode failed\n");
+            free(gbuf);
+            return 1;
+        }
+        for (x = 0; x < 256; x++) {
+            const uint8_t *pe = ggif + 13 + x * 3;
+            if (pe[0] == 245 && pe[1] == 140 && pe[2] == 40) {
+                found_accent = 1;
+                break;
+            }
+        }
+        imgenc_free(ggif);
+        free(gbuf);
+        if (!found_accent) {
+            printf("diversity palette dropped rare accent color\n");
+            return 1;
+        }
+    }
+
     imgenc_free(gif);
     for (f = 0; f < frames; f++) free(bufs[f]);
     if (SUCCEEDED(hr)) CoUninitialize();

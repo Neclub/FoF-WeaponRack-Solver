@@ -269,7 +269,6 @@ extern int g_demo_playing;
 extern int g_demo_hl;
 extern int g_demo_from_r, g_demo_from_s, g_demo_to_r, g_demo_to_s;
 extern unsigned int g_log_rack_mask;
-extern int g_force_text_slots;
 
 extern HFONT g_font;
 extern HFONT g_font_bold;
