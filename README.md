@@ -67,6 +67,6 @@ Some antivirus scanners may flag this EXE. That is a common false positive for s
 
 The project is open source. Prefer the GitHub release binary. If Windows SmartScreen or your AV blocks it, allow / unblock that specific file, or build from source with `build.bat`.
 
-v1.2.0 release scan: [VirusTotal report](https://www.virustotal.com/gui/file/42e65aecc0bd1e8b779c7794ee265f334d5081289d831ec1699836995b671176?nocache=1). Maintainers refresh this link after publishing `v1.3.0` on GitHub Releases.
+v1.3.0 release scan: [VirusTotal report](https://www.virustotal.com/gui/file/014e77ade78412cc06ff9cebbd97aba7643991c4cdf2cf53ddf1d14c7eb14503?nocache=1) (SHA-256 `014e77ade78412cc06ff9cebbd97aba7643991c4cdf2cf53ddf1d14c7eb14503`). Maintainers refresh this link after publishing each new release on GitHub Releases.
 
 Maintainers: see [docs/false-positive-reporting.md](docs/false-positive-reporting.md) for vendor submission steps after a release.
