@@ -14,7 +14,7 @@ Helper for the **Favor of Fortune – Eriak Zek** raid in EverQuest. During the 
 
 - **Visual racks** — Sword, Spear, and Axe icons with colored borders, so the puzzle and the solved goal are easy to read at a glance.
 - **Fast manual entry** — type the whole board with the keyboard or click slots and buttons with the mouse. The app refuses a fifth Sword, Spear, or Axe.
-- **EverQuest log watch (optional)** — reads rack lines from your EQ chat log as they appear, or press **Scan recent** to pull the latest layout from the log.
+- **EverQuest log watch (optional)** — reads rack codes that other players post in chat (via your EQ chat log file) as they appear, or press **Scan recent** to pull the latest codes from the log. See [How EQ log reading works](#how-eq-log-reading-works).
 - **Shortest solution, guaranteed** — a bidirectional breadth-first search finds the fewest legal moves.
 - **Demo and Codes windows** — animated move-by-move playback and a color-coded list of move codes.
 - **Discord uploads (optional)** — post puzzle/solution PNGs and an animated GIF to a Discord webhook you configure.
@@ -22,9 +22,33 @@ Helper for the **Favor of Fortune – Eriak Zek** raid in EverQuest. During the 
 
 ## Quick Start (3 steps)
 
-1. **Enter the 4 racks.** Type `A` (axe), `S` (sword), `D` (spear), or `Space` (gap) for each slot, or turn on EQ log monitoring in **Settings**.
+1. **Enter the 4 racks.** Type `A` (axe), `S` (sword), `D` (spear), or `Space` (gap) for each slot, or turn on EQ log monitoring in **Settings** to have the racks filled in from the codes your raid posts in chat.
 2. **Solve.** Press `Enter` (or turn on **Auto solve**). The shortest move list is computed and copied to your clipboard automatically.
 3. **Use it.** Paste the moves into EQ chat, or step through them in the **Demo** or **Codes** windows.
+
+## How EQ log reading works
+
+"Reading the log" does **not** mean the app looks at the game. When you type `/log on`, EverQuest writes every chat line your character sees into a plain text file. This app reads that text file and looks for **rack codes that other players posted in chat**.
+
+It is built for raids that **assign players to racks**. Each player is given one or more racks to watch. They type what is on their rack as a short code in chat, for example:
+
+```
+Alice tells the raid, 'R12312'
+Bob tells the raid, 'R23123'
+Carol tells the raid, 'R31231'
+Dave tells the raid, 'R4````'
+```
+
+Because you see that chat, those lines land in your log file. The app picks the codes out, fills in each rack on your board, and (with **Auto solve** on) solves as soon as all four racks are in. Nobody has to read racks aloud, and you do not have to type anything.
+
+- A code is `R` + rack number + the four slots top to bottom: `1` axe, `2` sword, `3` spear, `` ` `` empty (changeable in **Settings**). Example: `R12312`.
+- One player can cover several racks by posting several codes in one line, for example `R12312 R23123`.
+- If a rack is posted again, the newest code wins, so corrections update the board.
+- You only get codes from chat your character can see (raid, group, guild, tells, and your own messages).
+- The app only **reads** the file. It never sends chat, clicks, or touches the game.
+- No log? You can always type the racks in by hand instead.
+
+Setup steps and pictures are on the wiki: [EverQuest Log Monitor](https://github.com/Neclub/FoF-WeaponRack-Solver/wiki/EverQuest-Log-Monitor).
 
 ## Default Hotkeys
 
