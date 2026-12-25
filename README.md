@@ -53,8 +53,8 @@ The script builds the app icon and weapon icons, compiles with `/W4`, and runs a
 
 ## Manual
 
-- [User Manual (HTML)](docs/Weapon-Rack-Solver-User-Manual.html)
-- [User Manual (DOCX)](docs/Weapon-Rack-Solver-User-Manual.docx)
+- [Read the User Manual online](https://htmlpreview.github.io/?https://github.com/Neclub/FoF-WeaponRack-Solver/blob/main/docs/Weapon-Rack-Solver-User-Manual.html) — opens as a normal web page.
+- [Download the User Manual (DOCX)](https://github.com/Neclub/FoF-WeaponRack-Solver/raw/main/docs/Weapon-Rack-Solver-User-Manual.docx) — Word version.
 
 ## Antivirus / false positives
 
